@@ -1,4 +1,5 @@
 using AtlasDesk.Harness.Tools;
+using Microsoft.Data.Sqlite;
 
 namespace AtlasDesk.Sample.Tools;
 
@@ -9,8 +10,42 @@ public sealed class SideEffectLedger
 {
     private readonly List<EffectRecord> _effects = [];
     private readonly object _gate = new();
+    private readonly string? _connectionString;
 
-    public IReadOnlyList<EffectRecord> Effects { get { lock (_gate) return _effects.ToList(); } }
+    public SideEffectLedger(string? databasePath = null)
+    {
+        if (databasePath is null) return;
+        _connectionString = new SqliteConnectionStringBuilder { DataSource = databasePath, Pooling = false }.ToString();
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "CREATE TABLE IF NOT EXISTS effects (id INTEGER PRIMARY KEY, tool TEXT NOT NULL, args TEXT NOT NULL, effect_key TEXT NOT NULL)";
+        command.ExecuteNonQuery();
+    }
+
+    private SqliteConnection Open()
+    {
+        var connection = new SqliteConnection(_connectionString!);
+        connection.Open();
+        return connection;
+    }
+
+    public IReadOnlyList<EffectRecord> Effects
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_connectionString is null) return _effects.ToList();
+                using var connection = Open();
+                using var command = connection.CreateCommand();
+                command.CommandText = "SELECT tool, args, effect_key FROM effects ORDER BY id";
+                using var reader = command.ExecuteReader();
+                var rows = new List<EffectRecord>();
+                while (reader.Read()) rows.Add(new EffectRecord(reader.GetString(0), reader.GetString(1), reader.GetString(2)));
+                return rows;
+            }
+        }
+    }
 
     public int Count(string tool) => Effects.Count(e => e.Tool == tool);
 
@@ -19,6 +54,24 @@ public sealed class SideEffectLedger
     {
         lock (_gate)
         {
+            if (_connectionString is not null)
+            {
+                // The simulated effect and its deduplication record are the SAME durable transaction.
+                // A real email/payment provider needs its own idempotency contract and reconciliation.
+                using var connection = Open();
+                using var transaction = connection.BeginTransaction(deferred: false);
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.Parameters.AddWithValue("$key", effect.IdempotencyKey);
+                command.CommandText = "SELECT COUNT(*) FROM effects WHERE effect_key = $key";
+                if (deduplicate && (long)command.ExecuteScalar()! > 0) return false;
+                command.CommandText = "INSERT INTO effects (tool, args, effect_key) VALUES ($tool, $args, $key)";
+                command.Parameters.AddWithValue("$tool", effect.Tool);
+                command.Parameters.AddWithValue("$args", effect.ArgsJson);
+                command.ExecuteNonQuery();
+                transaction.Commit();
+                return true;
+            }
             if (deduplicate && _effects.Any(e => e.IdempotencyKey == effect.IdempotencyKey)) return false;
             _effects.Add(effect);
             return true;

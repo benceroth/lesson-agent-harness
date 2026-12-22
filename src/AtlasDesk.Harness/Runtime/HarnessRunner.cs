@@ -37,6 +37,8 @@ public sealed class HarnessRunner(
     {
         var state = await store.LoadAsync(runId, ct);
         var resumed = state is not null;
+        if (state is not null && state.TicketId != ticketId)
+            throw new InvalidOperationException("Run belongs to a different ticket.");
         if (state is null)
         {
             var now = _clock.GetUtcNow();
@@ -62,10 +64,18 @@ public sealed class HarnessRunner(
 
             var request = BuildRequest(state);
             ModelResponse response;
-            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct))
+            var modelRemaining = state.DeadlineUtc - _clock.GetUtcNow();
+            if (modelRemaining <= TimeSpan.Zero) { Stop(state, (RunStatus.DeadlineExceeded, "run deadline reached")); break; }
+            using (var deadlineCts = new CancellationTokenSource(modelRemaining, _clock))
+            using (var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, deadlineCts.Token))
             {
-                cts.CancelAfter(state.DeadlineUtc - _clock.GetUtcNow());
-                try { response = await model.NextAsync(request, cts.Token); }
+                try { response = await Task.Run(() => model.NextAsync(request, cts.Token), cts.Token).WaitAsync(cts.Token); }
+                catch (TimeoutException)
+                {
+                    cts.Cancel();
+                    Stop(state, (RunStatus.DeadlineExceeded, "model call exceeded deadline"));
+                    break;
+                }
                 catch (OperationCanceledException) when (!ct.IsCancellationRequested)
                 {
                     Stop(state, (RunStatus.DeadlineExceeded, "model call exceeded deadline"));
@@ -77,6 +87,12 @@ public sealed class HarnessRunner(
             state.TokensUsed += response.Tokens;
             state.CostUsd += response.CostUsd;
             step.Tag("harness.tokens", response.Tokens);
+
+            if (_clock.GetUtcNow() >= state.DeadlineUtc)
+            {
+                Stop(state, (RunStatus.DeadlineExceeded, "late model result discarded"));
+                break;
+            }
 
             if (BudgetGuard.CheckUsage(state, budget) is { } overUsage)
             {
@@ -163,6 +179,13 @@ public sealed class HarnessRunner(
             state.LastObservation = obs;
         }
 
+        // The caller establishes scope; a schema-valid model ID cannot broaden it.
+        if (call.Args.Values.TryGetValue("ticket_id", out var target) && !Equals(target, state.TicketId))
+        {
+            Record("ticket_scope_denied", new Observation("policy_denied", def.Name, "Action is outside this run's ticket scope.", false));
+            return;
+        }
+
         // Idempotency: an identical side effect already completed in this run is never repeated.
         if (def.Policy.HasSideEffects && state.CompletedEffects.TryGetValue(hash, out var prior))
         {
@@ -173,7 +196,24 @@ public sealed class HarnessRunner(
         if (def.Policy.RequiresApproval)
         {
             var request = new ApprovalRequest(state.RunId, def.Name, call.Args, hash);
-            var decision = await approver.ReviewAsync(request, ct);
+            var remaining = state.DeadlineUtc - _clock.GetUtcNow();
+            if (remaining <= TimeSpan.Zero) { Stop(state, (RunStatus.DeadlineExceeded, "approval deadline reached")); return; }
+            using var approvalDeadlineCts = new CancellationTokenSource(remaining, _clock);
+            using var approvalCts = CancellationTokenSource.CreateLinkedTokenSource(ct, approvalDeadlineCts.Token);
+            ApprovalDecision decision;
+            try { decision = await Task.Run(() => approver.ReviewAsync(request, approvalCts.Token), approvalCts.Token).WaitAsync(approvalCts.Token); }
+            catch (TimeoutException)
+            {
+                approvalCts.Cancel();
+                Stop(state, (RunStatus.DeadlineExceeded, "approval exceeded deadline"));
+                return;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                Stop(state, (RunStatus.DeadlineExceeded, "approval exceeded deadline"));
+                return;
+            }
+            if (_clock.GetUtcNow() >= state.DeadlineUtc) { Stop(state, (RunStatus.DeadlineExceeded, "late approval discarded")); return; }
             if (!decision.Approved || decision.Approver is null || decision.ApprovedActionHash is null)
             {
                 Log(LogLevel.Information, $"run {state.RunId}: approval denied for {def.Name}");
@@ -205,17 +245,22 @@ public sealed class HarnessRunner(
             span.Tag("tool.attempt", attempt);
             span.Tag("harness.policy.decision", def.Policy.RequiresApproval ? "allow:approved" : "allow");
             var started = Stopwatch.GetTimestamp();
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            var remaining = state.DeadlineUtc - _clock.GetUtcNow();
+            if (remaining <= TimeSpan.Zero) { Stop(state, (RunStatus.DeadlineExceeded, "tool deadline reached")); return; }
+            var timeout = remaining < budget.ToolTimeout ? remaining : budget.ToolTimeout;
+            using var toolDeadlineCts = new CancellationTokenSource(timeout, _clock);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct, toolDeadlineCts.Token);
             string? failure = null;
             var transient = false;
             try
             {
                 var invocation = new ToolInvocation(state.RunId, call.Args, hash);
-                var result = await tool.ExecuteAsync(invocation, cts.Token).WaitAsync(budget.ToolTimeout, ct);
+                var result = await Task.Run(() => tool.ExecuteAsync(invocation, cts.Token), cts.Token).WaitAsync(cts.Token);
                 var content = result.Content.Length > budget.MaxToolResultChars
                     ? result.Content[..budget.MaxToolResultChars] + "…[truncated]"
                     : result.Content;
                 if (def.Policy.HasSideEffects) state.CompletedEffects[hash] = content;
+                if (_clock.GetUtcNow() >= state.DeadlineUtc) { Stop(state, (RunStatus.DeadlineExceeded, "tool completed after deadline")); return; }
                 span.Tag("tool.outcome", "ok");
                 Record("ok", new Observation("tool_result", def.Name, content, true));
                 return;
@@ -223,7 +268,11 @@ public sealed class HarnessRunner(
             catch (TimeoutException)
             {
                 // WaitAsync only stops waiting; cancel so cooperative tools stop too. See docs on non-cooperative tools.
-                await cts.CancelAsync();
+                cts.Cancel();
+                failure = "timeout"; transient = true;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
                 failure = "timeout"; transient = true;
             }
             catch (TransientToolException)

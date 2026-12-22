@@ -12,13 +12,14 @@ namespace AtlasDesk.Sample;
 /// <summary>Wires the sample support-desk agent: tools, registry, approvals, store, runner.</summary>
 public sealed class SampleHarness
 {
-    public SideEffectLedger Ledger { get; } = new();
+    public SideEffectLedger Ledger { get; }
     public List<ExecutedCall> Executed { get; } = [];
     public IReadOnlyList<ITool> Tools { get; }
     public ToolRegistry Registry { get; }
 
-    public SampleHarness(IEnumerable<ITool>? extraTools = null, IEnumerable<string>? allowList = null)
+    public SampleHarness(IEnumerable<ITool>? extraTools = null, IEnumerable<string>? allowList = null, string? ledgerPath = null)
     {
+        Ledger = new SideEffectLedger(ledgerPath);
         var tools = new List<ITool>
         {
             new GetAccountHistoryTool(),

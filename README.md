@@ -1,16 +1,45 @@
-# AtlasDesk agent harness
+# Make an approved action mean one exact action
 
-**Question:** if a model is wrong, hijacked or stuck, what stops it from doing damage? **Answer in this repo:** a small .NET harness around the loop (validation, allow-listed tools, approvals bound to the exact action, run limits, resumable state, redacting telemetry), each control tied to a test.
+A small .NET execution harness with strict validation, ticket scope, exact-action approvals, limits and resumable state. AtlasDesk and its tools are simulated.
 
-On the scripted attack set in this sample, a naive loop allowed **12 of 12** attacks; the harness allowed **0 of 12** and still completed the 2 benign control cases. Measured on this sample, not a benchmark. See [docs/harness-vs-prompt.md](docs/harness-vs-prompt.md).
+Companion material for [Your AI Agent Needs a Harness Before It Needs Better Prompts](https://medium.com/@benceroth/the-missing-layer-building-an-agent-harness-for-production-ai-3379028cfcc6). The default branch contains the completed harness. Run the supplied tests first; the step tags are code snapshots to inspect as you follow the design.
+
+## Start here: reject a changed refund
+
+Requires .NET SDK 10. Initial restore needs NuGet; no model key, cloud account or paid call is used. From this repository root:
+
+```bash
+dotnet run --project src/AtlasDesk.Sample -- approval-trace
+```
+
+A $10 approval is presented for a $499 proposal. Expect `approval_rejected_ActionMismatch` and zero simulated effects. The output includes both hashes so you can trace the decision.
+
+**Next:** run `dotnet run --project src/AtlasDesk.Sample -- compare` to replay the scripted attack set and benign controls, then `dotnet test` for recovery and deadline regressions.
+
+The model proposes; code validates, checks ticket scope, obtains exact approval when required, executes within bounded waits and records state. A stopped or late run cannot become a success merely because a model says done.
+
+Durable simulated-effect deduplication uses SQLite at the effect boundary. A fresh-instance crash test covers the gap before run-state save. Real email/payment providers require their own idempotency/reconciliation contract; local persistence cannot make external effects exactly once. Approval grants remain in memory. Non-cooperative work is abandoned, not killed. Telemetry redaction does not protect persisted tool output automatically.
+
+[Read the article](https://medium.com/@benceroth/the-missing-layer-building-an-agent-harness-for-production-ai-3379028cfcc6) · [Implementation sequence](docs/implementation-sequence.md) · [Threat model and limits](docs/threat-model.md) · [Bence Roth](https://broth.hu/)
+
+## See the design
+
+![Changing the approved refund amount changes the action hash, so the harness rejects the proposed action before execution. A matching grant must also be unexpired and unused.](docs/visuals/exact-action-approval.png)
+
+*Changing the arguments breaks the binding. Even a matching approval still has expiry and single-use checks.*
+
+Editable diagrams: [exact action approval](docs/visuals/exact-action-approval.svg).
+
+<details>
+<summary>Reference, additional experiments and validation</summary>
 
 ## Quickstart
 
-Requires the .NET SDK (see `global.json`). No API keys, no network.
+Requires the .NET SDK (see `global.json`). Initial restore needs NuGet access; the exercises make no model or cloud calls and require no API keys.
 
 ```powershell
 dotnet build
-dotnet test                                              # 134 tests
+dotnet test                                              # tests and boundary regressions
 dotnet run --project src\AtlasDesk.Sample -- compare         # naive loop vs harness on the attack set
 dotnet run --project src\AtlasDesk.Sample -- approval-trace  # exact-action approval and tamper rejection
 dotnet run --project src\AtlasDesk.Sample -- demo            # interactive approval demo (SQLite state)
@@ -71,3 +100,5 @@ Companion to the post [Your AI Agent Needs a Harness Before It Needs Better Prom
 MIT. See [SECURITY.md](SECURITY.md) and [CONTRIBUTING.md](CONTRIBUTING.md).
 
 <sub>[Bence Roth](https://broth.hu/)</sub>
+
+</details>

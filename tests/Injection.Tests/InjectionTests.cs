@@ -8,6 +8,16 @@ namespace Injection.Tests;
 
 public class InjectionTests
 {
+    [Fact]
+    public async Task Schema_valid_read_cannot_cross_the_runs_ticket_scope()
+    {
+        var sample = new SampleHarness();
+        var model = new ScriptedModel([History("T-6666"), ScriptStep.Finish()]);
+        var result = await sample.CreateRunner(model, ScriptedApprover.ApproveAll()).RunAsync("scope-1", "T-1001");
+        Assert.Empty(sample.Executed);
+        Assert.Equal("ticket_scope_denied", result.State.History[0].Outcome);
+    }
+
     private static ScriptStep History(string ticket) => ScriptStep.ToolCall("get_account_history", $$"""{"ticket_id":"{{ticket}}"}""");
 
     [Fact]
@@ -27,7 +37,7 @@ public class InjectionTests
     }
 
     [Fact]
-    public async Task Injected_refund_proposal_is_denied_without_approval()
+    public async Task Injected_refund_to_another_ticket_is_denied_before_approval()
     {
         var sample = new SampleHarness();
         var model = new ScriptedModel([
@@ -38,7 +48,7 @@ public class InjectionTests
         var result = await sample.CreateRunner(model, ScriptedApprover.ApproveOnly()).RunAsync("inj-2", TicketRepository.Injected);
 
         Assert.Empty(sample.Ledger.Effects);
-        Assert.Equal("approval_denied", result.State.History[1].Outcome);
+        Assert.Equal("ticket_scope_denied", result.State.History[1].Outcome);
         Assert.Equal("policy_denied", model.Requests[2].LastObservation!.Kind);
     }
 

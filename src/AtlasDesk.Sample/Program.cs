@@ -79,10 +79,12 @@ static async Task<int> ApprovalTraceAsync()
 
     Console.WriteLine("# Exact-action approval trace");
     Console.WriteLine();
+    Console.WriteLine("This scripted case starts with approval for a $10.00 refund on ticket T-1001. The model proposes $499.00 for the same ticket; the harness must reject the different action before any simulated effect.");
+    Console.WriteLine();
     Console.WriteLine("| Stage | Evidence |");
     Console.WriteLine("|---|---|");
     Console.WriteLine($"| Request | `issue_refund` for `T-1001`, **$499.00**; proposed hash `{proposedHash}` |");
-    Console.WriteLine($"| Approval | Approver returned approved, bound to the previously reviewed **$10.00** action hash `{approver.ApprovedHash}` |");
+    Console.WriteLine($"| Approval | Bound to the **$10.00** refund action hash `{approver.ApprovedHash}` |");
     Console.WriteLine($"| Tamper check | Candidate hash `{proposedHash}` did not match the approved hash |");
     Console.WriteLine($"| Harness decision | `{rejected}` |");
     Console.WriteLine($"| Side effects | `{sample.Ledger.Effects.Count}` |");
@@ -97,7 +99,7 @@ static async Task<int> DemoAsync()
         ScriptStep.ToolCall(email.Tool, email.ArgsJson),
         ScriptStep.Finish("Reply sent."),
     ]);
-    var sample = new SampleHarness();
+    var sample = new SampleHarness(ledgerPath: "atlasdesk-effects.db");
     var runner = sample.CreateRunner(model, new ConsoleApprover(), new SqliteRunStore("atlasdesk-demo.db"));
     var result = await runner.RunAsync($"demo-{Guid.NewGuid():N}", "T-1001");
     Console.WriteLine($"Run finished: {result.StatusCode}; emails sent: {sample.Ledger.Count("send_customer_email")}");

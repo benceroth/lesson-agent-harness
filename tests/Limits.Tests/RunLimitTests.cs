@@ -131,7 +131,7 @@ public class RunLimitTests
         var sample = new SampleHarness();
         var model = new ScriptedModel([ScriptStep.ToolCall("get_account_history", """{"ticket_id":"T-9999"}"""), ScriptStep.Finish()]);
         var budget = new RunBudget { ToolTimeout = TimeSpan.FromMilliseconds(100) };
-        var result = await sample.CreateRunner(model, ScriptedApprover.Deny(), budget: budget).RunAsync("hang-tool", "T-1001");
+        var result = await sample.CreateRunner(model, ScriptedApprover.Deny(), budget: budget).RunAsync("hang-tool", "T-9999");
 
         Assert.Equal(3, sample.Executed.Count);
         Assert.Equal("failed_timeout", result.State.History[0].Outcome);

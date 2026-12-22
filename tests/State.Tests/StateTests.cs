@@ -88,7 +88,8 @@ public class CrashResumeTests
     public async Task Crash_after_a_tool_effect_but_before_saving_does_not_duplicate_the_side_effect()
     {
         using var db = new SqliteDb();
-        var sample = new SampleHarness();
+        using var effects = new SqliteDb();
+        var sample = new SampleHarness(ledgerPath: effects.Path);
         // Saves: 1 = initial, 2 = after step 1, 3 = after the email step -> crash here, after the email went out.
         var store = new FailingStore(new SqliteRunStore(db.Path), failOnSave: 3);
         var model = new ScriptedModel(Script(ScriptStep.Finish()));
@@ -100,10 +101,12 @@ public class CrashResumeTests
         Assert.Empty(saved!.CompletedEffects);
 
         var resumed = new ScriptedModel(Script(ScriptStep.Finish()), startAt: 1);
-        var result = await sample.CreateRunner(resumed, ScriptedApprover.ApproveOnly(Email), new SqliteRunStore(db.Path)).RunAsync("crash-3", "T-1001");
+        var freshInstance = new SampleHarness(ledgerPath: effects.Path);
+        var result = await freshInstance.CreateRunner(resumed, ScriptedApprover.ApproveOnly(Email), new SqliteRunStore(db.Path)).RunAsync("crash-3", "T-1001");
 
         Assert.Equal(RunStatus.Completed, result.Status);
         Assert.Equal(1, sample.Ledger.Count("send_customer_email"));
+        Assert.Equal(1, freshInstance.Ledger.Count("send_customer_email"));
     }
 
     [Fact]
