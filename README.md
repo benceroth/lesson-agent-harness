@@ -60,7 +60,7 @@ samples/                      generated attack comparison and exact-action appro
 
 ## How it works
 
-The model proposes; the harness decides. Each proposed action is parsed strictly, matched exactly against the tool allow-list, checked against budgets, approved if it has side effects (the approval is bound to a SHA-256 of run id, tool and canonical arguments, is single-use and expires), executed with a timeout, and recorded in a run store so a crash can resume without repeating effects. Tool output reaches the model only as marked-untrusted data.
+The model proposes; the harness decides. Each proposed action is parsed strictly, matched exactly against the tool allow-list, checked against budgets, approved if it has side effects (the approval is bound to a SHA-256 of run id, tool and canonical arguments, is single-use and expires), executed with a timeout, and recorded in a run store so a crash can resume without repeating effects. If the model provider or the approver fails, the run ends as `model_error` or `approval_error` instead of staying open. Tool output reaches the model only as marked-untrusted data.
 
 [docs/threat-model.md](docs/threat-model.md) maps every threat to a control and to the real test that proves it.
 
@@ -93,7 +93,14 @@ Refresh the committed generated samples with `scripts\regenerate-samples.ps1` af
 
 ## Read the story
 
-Companion to the post [Your AI Agent Needs a Harness Before It Needs Better Prompts](https://broth.hu/).
+[Your AI Agent Needs a Harness Before It Needs Better Prompts](https://medium.com/@benceroth/the-missing-layer-building-an-agent-harness-for-production-ai-3379028cfcc6) on Medium.
+
+## Where to go next
+
+| Repo | What it covers |
+|---|---|
+| [lesson-dotnet-agent-host](https://github.com/benceroth/lesson-dotnet-agent-host) | Host a .NET agent with owner-checked actions |
+| [lesson-agent-feedback-loop](https://github.com/benceroth/lesson-agent-feedback-loop) | Give an agent a checked feedback loop |
 
 ## License
 
