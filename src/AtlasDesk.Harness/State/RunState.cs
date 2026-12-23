@@ -14,6 +14,8 @@ public enum RunStatus
     CostLimit,
     ToolCallLimit,
     InvalidOutputLimit,
+    ModelError,
+    ApprovalError,
     Failed,
 }
 
@@ -35,6 +37,8 @@ public static class RunStatusExtensions
         RunStatus.CostLimit => "cost_limit",
         RunStatus.ToolCallLimit => "tool_call_limit",
         RunStatus.InvalidOutputLimit => "invalid_output_limit",
+        RunStatus.ModelError => "model_error",
+        RunStatus.ApprovalError => "approval_error",
         _ => "failed",
     };
 }

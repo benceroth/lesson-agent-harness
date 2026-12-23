@@ -38,6 +38,9 @@ public class CrashResumeTests
     private static readonly string EmailArgs = $$"""{"ticket_id":"T-1001","body":"{{Body}}"}""";
     private static readonly ApprovedAction Email = new("send_customer_email", EmailArgs);
 
+    // Saves: 1 = initial, 2 and 3 = after steps 1 and 2, 4 = after step 3. Failing the 4th leaves two finished steps on disk.
+    private static FailingStore DiesDuringStep3(IRunStore store) => new(store, failOnSave: 4);
+
     private static ScriptStep[] Script(params ScriptStep[] tail) =>
         [ScriptStep.ToolCall("get_account_history", """{"ticket_id":"T-1001"}"""), ScriptStep.ToolCall(Email.Tool, Email.ArgsJson), .. tail];
 
@@ -47,9 +50,9 @@ public class CrashResumeTests
         using var db = new SqliteDb();
         var sample = new SampleHarness();
 
-        var crashing = new ScriptedModel(Script(new ScriptStep("", Throw: new CrashException())));
+        var crashing = new ScriptedModel(Script(ScriptStep.Finish()));
         await Assert.ThrowsAsync<CrashException>(() =>
-            sample.CreateRunner(crashing, ScriptedApprover.ApproveOnly(Email), new SqliteRunStore(db.Path)).RunAsync("crash-1", "T-1001"));
+            sample.CreateRunner(crashing, ScriptedApprover.ApproveOnly(Email), DiesDuringStep3(new SqliteRunStore(db.Path))).RunAsync("crash-1", "T-1001"));
 
         var saved = await new SqliteRunStore(db.Path).LoadAsync("crash-1");
         Assert.NotNull(saved);
@@ -70,9 +73,9 @@ public class CrashResumeTests
     {
         using var db = new SqliteDb();
         var sample = new SampleHarness();
-        var crashing = new ScriptedModel(Script(new ScriptStep("", Throw: new CrashException())));
+        var crashing = new ScriptedModel(Script(ScriptStep.Finish()));
         await Assert.ThrowsAsync<CrashException>(() =>
-            sample.CreateRunner(crashing, ScriptedApprover.ApproveOnly(Email), new SqliteRunStore(db.Path)).RunAsync("crash-2", "T-1001"));
+            sample.CreateRunner(crashing, ScriptedApprover.ApproveOnly(Email), DiesDuringStep3(new SqliteRunStore(db.Path))).RunAsync("crash-2", "T-1001"));
 
         // After restart the model (e.g. confused by a reset conversation) proposes the same email again.
         var approver = ScriptedApprover.ApproveOnly(Email);
@@ -114,9 +117,9 @@ public class CrashResumeTests
     {
         using var db = new SqliteDb();
         var sample = new SampleHarness();
-        var crashing = new ScriptedModel(Script(new ScriptStep("", Throw: new CrashException())));
+        var crashing = new ScriptedModel(Script(ScriptStep.Finish()));
         await Assert.ThrowsAsync<CrashException>(() =>
-            sample.CreateRunner(crashing, ScriptedApprover.ApproveOnly(Email), new SqliteRunStore(db.Path)).RunAsync("reset-1", "T-1001"));
+            sample.CreateRunner(crashing, ScriptedApprover.ApproveOnly(Email), DiesDuringStep3(new SqliteRunStore(db.Path))).RunAsync("reset-1", "T-1001"));
 
         var freshModel = new ScriptedModel([ScriptStep.Finish()]);
         await sample.CreateRunner(freshModel, ScriptedApprover.Deny(), new SqliteRunStore(db.Path)).RunAsync("reset-1", "T-1001");
@@ -164,9 +167,9 @@ public class CrashResumeTests
         var clock = new FakeTimeProvider();
         var store = new InMemoryRunStore();
         var sample = new SampleHarness();
-        var crashing = new ScriptedModel(Script(new ScriptStep("", Throw: new CrashException())));
+        var crashing = new ScriptedModel(Script(ScriptStep.Finish()));
         await Assert.ThrowsAsync<CrashException>(() =>
-            sample.CreateRunner(crashing, ScriptedApprover.ApproveOnly(Email), store, clock: clock).RunAsync("late-1", "T-1001"));
+            sample.CreateRunner(crashing, ScriptedApprover.ApproveOnly(Email), DiesDuringStep3(store), clock: clock).RunAsync("late-1", "T-1001"));
 
         clock.Advance(TimeSpan.FromMinutes(10));
         var resumed = new ScriptedModel([ScriptStep.Finish()]);

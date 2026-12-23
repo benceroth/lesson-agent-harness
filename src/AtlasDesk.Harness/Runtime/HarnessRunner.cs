@@ -76,9 +76,16 @@ public sealed class HarnessRunner(
                     Stop(state, (RunStatus.DeadlineExceeded, "model call exceeded deadline"));
                     break;
                 }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested && deadlineCts.IsCancellationRequested)
                 {
                     Stop(state, (RunStatus.DeadlineExceeded, "model call exceeded deadline"));
+                    break;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    // Provider outage, client timeout or bad response: end with a name, never an unhandled "running" state.
+                    // Only the exception type is kept; its message may contain request content or credentials.
+                    Stop(state, (RunStatus.ModelError, $"model call failed: {ex.GetType().Name}"));
                     break;
                 }
             }
@@ -208,9 +215,15 @@ public sealed class HarnessRunner(
                 Stop(state, (RunStatus.DeadlineExceeded, "approval exceeded deadline"));
                 return;
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && approvalDeadlineCts.IsCancellationRequested)
             {
                 Stop(state, (RunStatus.DeadlineExceeded, "approval exceeded deadline"));
+                return;
+            }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            {
+                // Fail closed: without a decision the action does not run.
+                Stop(state, (RunStatus.ApprovalError, $"approval failed: {ex.GetType().Name}"));
                 return;
             }
             if (_clock.GetUtcNow() >= state.DeadlineUtc) { Stop(state, (RunStatus.DeadlineExceeded, "late approval discarded")); return; }
